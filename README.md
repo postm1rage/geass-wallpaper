@@ -24,7 +24,7 @@ If Windows recognizes `py` instead of `python`, substitute `py` in these command
 | `python geass.py --wallpaper` | Run behind desktop icons using Windows Explorer |
 | `python geass.py --render preview.png` | Save a 1920×1080 still image |
 
-In windowed mode, **F11** toggles fullscreen, **Space** blinks, **G** triggers a glitch, and **Q** or **Esc** closes the window.
+In windowed mode, **F11** toggles fullscreen, **Space** blinks, **G** activates the Geass seal, and **Q** or **Esc** closes the window.
 
 ### Start at sign-in
 
@@ -50,6 +50,6 @@ python geass.py --wallpaper         # Живые обои за значками 
 python geass.py --render preview.png # Кадр 1920×1080
 ```
 
-В окне **F11** переключает полноэкранный режим, **Пробел** вызывает моргание, **G** — глитч, **Q** или **Esc** — выход.
+В окне **F11** переключает полноэкранный режим, **Пробел** вызывает моргание, **G** — активация Geass, **Q** или **Esc** — выход.
 
 Для автозапуска открой **Win + R** → `shell:startup` и создай ярлык с параметром `--wallpaper` по образцу выше. Чтобы отключить автозапуск, удали этот ярлык. Чтобы остановить уже запущенные обои, найди в диспетчере задач процесс с командной строкой `geass.py --wallpaper` и заверши его.
