@@ -1,4 +1,4 @@
-"""Animated ASCII graphite sketch. F11 fullscreen, Space blink, G glitch, Q or Esc quit."""
+"""Animated ASCII graphite sketch. F11 fullscreen, Space blink, G Geass activation, Q or Esc quit."""
 
 import argparse
 import ctypes
@@ -29,7 +29,7 @@ FRAME_INTERVAL = 1 / 60
 MIN_PUPIL = .085
 MAX_PUPIL = .225
 DEFAULT_PUPIL = .153
-GLITCH_DURATION = .28
+GLITCH_DURATION = .94
 GLITCH_COOLDOWN = 1.15
 
 
@@ -98,41 +98,8 @@ def eye_palette():
     white = np.array([249, 249, 249], dtype=np.float32)
     ruby = np.clip((pigment - 10) / 5, 0, 1)[..., None]
     ink = np.where(pigment[..., None] >= 11, white + ruby * [6, -206, -139], [94, 21, 43])
+    ink[pigment == 10] = [255, 160, 190]
     return np.rint(ink * (graphite[..., None] / 15)).reshape((-1, 3)).astype(np.uint8)
-
-
-def glitch_frame(light, tint, t, age, intensity):
-    if not 0 <= age < GLITCH_DURATION:
-        return light, tint
-
-    rows, cols = light.shape
-    strength = intensity * (1 - age / GLITCH_DURATION)
-    start_tick = round(max(0., t - age) * 1000)
-    rng = np.random.default_rng(165 + start_tick * 11 + int(age * 26))
-    image, texture = light.copy(), tint.copy()
-    columns = np.arange(cols)
-    for index in range(3 + round(strength * 3)):
-        if index == 0:
-            top = int(rng.integers(rows * 3 // 8, rows * 5 // 8 + 1))
-            bottom = min(rows, top + max(2, round(rows * .06 * strength)))
-            span = rng.uniform(.10, .15)
-        else:
-            top = int(rng.integers(max(1, rows // 8), max(2, rows * 7 // 8)))
-            bottom = min(rows, top + int(rng.integers(1, 4)))
-            span = rng.uniform(.024, .102)
-        offset = int(rng.choice((-1, 1)) * span * cols * (.36 + .64 * strength))
-        source = columns - offset
-        clipped = np.clip(source, 0, cols - 1)
-        inside = (source >= 0) & (source < cols)
-        band = np.where(inside, light[top:bottom, clipped], .48 * light[top:bottom])
-        echo = light[top:bottom] * (.34 * strength)
-        image[top:bottom] = np.maximum(band * rng.uniform(.60, 1.04), echo)
-        texture[top:bottom] = tint[top:bottom, clipped]
-        start = int(rng.integers(cols // 8, cols * 7 // 8))
-        end = min(cols, start + int(rng.integers(2, max(3, cols // 13))))
-        image[top, start:end] = np.maximum(image[top, start:end], strength * .57)
-        texture[top, start:end] = .25
-    return image, texture
 
 
 class EyeRenderer:
@@ -291,11 +258,43 @@ class EyeRenderer:
         gain += red * (.035 + .13 * pulse)
         return light * gain
 
+    def cast_geass(self, light, tint, gaze, opening, age, intensity):
+        if not 0 <= age < GLITCH_DURATION or opening <= 0:
+            return light, tint
+        # A seal gathers around each pupil, draws its wings, then locks into place.
+        p = age / GLITCH_DURATION
+        charge = float(smoothstep(p / .37))
+        settle = 1 - float(smoothstep((p - .67) / .33))
+        for side, columns, x, y, _, _ in self.eyes:
+            cx, cy = self.pupil_center((side * gaze[0], gaze[1]))
+            u, v = x - cx, y - cy
+            radius = np.hypot(u, 1.14 * v)
+            angle = np.arctan2(v, u)
+            angle_track = angle + side * (5.1 * p)
+            rim_radius = .287 - .128 * charge
+            rim = np.exp(-((radius - rim_radius) / .011) ** 2)
+            arcs = smoothstep((np.cos(3 * angle_track) + .43) / .88)
+            ticks = smoothstep((np.cos(23 * angle_track) - .65) / .32)
+            outer = np.exp(-((radius - rim_radius - .027) / .014) ** 2) * ticks
+            scale = 1.43 - .43 * charge
+            core, halo = self.geass_symbol(u / scale, v / scale, age)
+            draw = smoothstep((.19 * charge - np.abs(u) - .024) / .031)
+            trace = core * draw
+            current = light[:, columns]
+            latch = math.exp(-((p - .46) / .095) ** 2)
+            imprint = np.maximum(.97 * trace, .53 * halo * draw)
+            energy = np.maximum(imprint, (.65 * rim * arcs + .57 * outer) * (1 - .60 * charge))
+            energy *= opening * intensity * settle * (.71 + .29 * latch)
+            tint[:, columns] = np.where(energy > .12, 1., tint[:, columns])
+            tint[:, columns] = np.where((trace > .58) & (energy > .46), 10 / 15, tint[:, columns])
+            light[:, columns] = np.maximum(current, energy)
+        return light, tint
+
     def raster(self, gaze=(0., 0.), opening=1., t=0., pupil_radius=DEFAULT_PUPIL,
                glitch_age=math.inf, glitch_intensity=1.):
         light, tint = self.surface(gaze, opening, t, pupil_radius)
         light = self.shade(light, tint, gaze, t)
-        light, tint = glitch_frame(light, tint, t, glitch_age, glitch_intensity)
+        light, tint = self.cast_geass(light, tint, gaze, opening, glitch_age, glitch_intensity)
         level = self.glyph_indices(np.clip(light, 0, 1))
         color = np.rint(np.clip(tint, 0, 1) * (COLOR_STEPS - 1)).astype(np.uint8)
         tiles = self.atlas[color, level]
@@ -318,6 +317,7 @@ class EyeWindow:
         self.root = root
         self.wallpaper = wallpaper
         self.wallpaper_sleeping = False
+        self.desktop_widgets_shown = False
         self.wallpaper_close = None
         self.wallpaper_open = None
         self.lid_opening = 0. if wallpaper else 1.
@@ -389,6 +389,7 @@ class EyeWindow:
 
         if self.wallpaper:
             if not self.wallpaper.is_desktop_active():
+                self.desktop_widgets_shown = False
                 if not self.wallpaper_sleeping:
                     if self.wallpaper_close is None:
                         self.wallpaper_close = now, self.lid_opening
@@ -407,6 +408,10 @@ class EyeWindow:
                     self.wallpaper.set_fast_timer(False)
                 self.root.after(150, self.tick)
                 return
+            if not self.desktop_widgets_shown:
+                self.desktop_widgets_shown = True
+                # Explorer can reorder desktop windows after the focus change.
+                self.root.after(180, self.wallpaper.restore_themia, self.root)
             if self.wallpaper_close is not None:
                 self.wallpaper_sleeping = False
                 self.wallpaper_close = None
@@ -527,6 +532,8 @@ class DesktopWallpaper:
         user.FindWindowExW.argtypes = [w.HWND, w.HWND, w.LPCWSTR, w.LPCWSTR]
         user.FindWindowExW.restype = w.HWND
         user.GetForegroundWindow.restype = w.HWND
+        user.ShowWindowAsync.argtypes = [w.HWND, ctypes.c_int]
+        user.IsIconic.argtypes = [w.HWND]
         user.GetAncestor.argtypes = [w.HWND, w.UINT]
         user.GetAncestor.restype = w.HWND
         user.IsWindow.argtypes = [w.HWND]
@@ -595,6 +602,18 @@ class DesktopWallpaper:
         foreground = self.user.GetForegroundWindow()
         return bool(foreground and self.user.GetAncestor(foreground, 2) in self.desktop_windows)
 
+    def restore_themia(self, root):
+        if not self.is_desktop_active():
+            return
+        window = self.user.FindWindowW('Tauri Window', 'Themia')
+        if window:
+            if self.user.IsIconic(window):
+                self.user.ShowWindowAsync(window, 4)  # SW_SHOWNOACTIVATE
+            # Show Desktop also suppresses visible, non-minimized windows.
+            # Reinsert Themia into the normal stack without activating it.
+            if self.user.SetWindowPos(window, -1, 0, 0, 0, 0, 0x0053):
+                root.after(110, self.user.SetWindowPos, window, -2, 0, 0, 0, 0, 0x0053)
+
     def set_fast_timer(self, active):
         if active == self.fast_timer:
             return
@@ -656,3 +675,4 @@ def main():
 
 if __name__ == '__main__':
     main()
+
